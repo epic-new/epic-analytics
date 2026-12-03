@@ -22,8 +22,9 @@
 - **Never out of date.** The recorder, consent prompt and report button are
   served by Epic through your route. Improvements reach your app on its next page
   load, with no upgrade on your side.
-- **First-party.** Everything runs through your domain, so ad blockers and
-  third-party cookie rules do not get in the way.
+- **First-party.** The script, the person's identity and your token go through
+  your domain. Recordings then go straight to Epic with a short-lived ticket your
+  route vouched for, and fall back to your route whenever that is blocked.
 
 ## Quickstart
 
@@ -39,8 +40,9 @@ npm install @epicnew/analytics
 
 ### 2. Add your keys
 
-In Epic, open **Project → Analytics → Recording settings → Register an application**
-and copy the two values it shows. Then generate a secret:
+In Epic, open **Project → Analytics → Recording settings**, pick the environment,
+then **Connect an application → Register application**, and copy the two values
+it shows. The token is shown only once; if you lose it, rotate it. Then generate a secret:
 
 ```sh
 openssl rand -base64 32
@@ -100,9 +102,16 @@ Traces tie a moment in a replay to what your server did at that moment.
 
 ### 6. Turn it on
 
-Deploy, then switch **Record sessions** on in Epic's recording settings. Visitors
-see a consent prompt first; nothing is recorded until they accept (unless you
-tell Epic consent is not required).
+Deploy, then in Epic's recording settings:
+
+- switch **Record sessions** on;
+- set **Sessions recorded** to the share you want — it starts at 0%, which
+  records nobody;
+- only signed-in people are recorded until you also switch on **Record visitors
+  who aren't signed in**.
+
+People see a consent prompt first; nothing is recorded until they accept
+(unless you tell Epic consent is not required).
 
 **That's it.** 🎉
 
@@ -435,11 +444,13 @@ The route answers these itself, without calling Epic:
 | `413 payload_too_large` | A body over `maxBodyBytes`                | Raise `maxBodyBytes` if you need to                                          |
 | `401` from Epic         | The token was revoked or rotated          | Copy the new token from Epic's settings                                      |
 
-**No consent prompt?** Check recording is on in Epic, that the person is signed
-in (or that you allowed visitors in Epic's settings), and that `<EpicScript />`
-is in the **root** layout.
+**No consent prompt?** Check recording is on in Epic, that **Sessions recorded**
+is above 0%, that the person is signed in (or that you allowed visitors in
+Epic's settings), and that `<EpicScript />` is in the **root** layout.
 
-**Content Security Policy?** Add `https://ingest.epic.new` to `script-src`.
+**Content Security Policy?** Add `https://ingest.epic.new` to `connect-src`:
+recordings are sent there directly. The script itself is served from your own
+domain.
 
 ## How it works
 
@@ -450,8 +461,14 @@ is in the **root** layout.
                                  │  ✓ adds your token (never sent to the browser)
                                  │  ✓ names the user by HMAC(id, EPIC_SECRET)
                                  │  ✗ never forwards cookies, IPs or platform headers
-              ◀── JSON / script ─┘  ◀────────────── answer ──────────┘
+              ◀── JSON / script ─┘  ◀────────── answer + ticket ─────┘
+ Epic runtime ── recordings, with the ticket ──────────────────▶  ingest
 ```
+
+The `identity` answer carries a ticket for that person, valid 15 minutes and
+renewed on each page load. While it is valid, recordings and policy reads go
+straight to Epic's ingestion; when it cannot be used, they go through your route
+as above. The ticket names only the pseudonym, never the user id.
 
 **Privacy & security**
 
@@ -472,9 +489,11 @@ is in the **root** layout.
 
 Found a vulnerability? See [SECURITY.md](./SECURITY.md).
 
-**Cost** — each recording visitor makes about 4–5 requests a minute through your
-route (batches every ~20 s, policy every 60 s). On serverless hosting, that is 4–5
-function invocations per recording visitor per minute.
+**Cost** — your route answers the script and the `identity` call on each page
+load. Batches (every ~20 s) and policy reads (every 60 s) go straight to Epic
+while the ticket is valid; only when they fall back to your route does a
+recording visitor cost about 4–5 function invocations a minute on serverless
+hosting.
 
 ## Requirements
 
